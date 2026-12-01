@@ -1,12 +1,13 @@
 import { config } from "dotenv";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 config({ path: ".env.local" });
 
 const { db } = await import("../lib/db");
-const { permission, adminPermission, user } = await import("../lib/db/schema");
+const { permission, adminPermission, user, category } = await import("../lib/db/schema");
 const { auth } = await import("../lib/auth/auth");
 const { PERMISSION_CATALOGUE } = await import("../lib/auth/permissions");
+const { CATEGORIES } = await import("../data/contentData");
 
 const ADMIN_EMAIL = process.env.SEED_ADMIN_EMAIL!;
 const ADMIN_PASSWORD = process.env.SEED_ADMIN_PASSWORD!;
@@ -35,6 +36,26 @@ async function seed() {
     .insert(permission)
     .values(PERMISSION_CATALOGUE)
     .onConflictDoNothing();
+
+  // --------------------------------------------------
+  // 1b. Seed categories from contentData
+  // --------------------------------------------------
+
+  console.log(`Seeding ${CATEGORIES.length} media categories...`);
+
+  const categoryValues = CATEGORIES.map((c) => ({
+    id: c.id,
+    name: c.title,
+    updatedAt: new Date(),
+  }));
+
+  await db
+    .insert(category)
+    .values(categoryValues)
+    .onConflictDoUpdate({
+      target: [category.id],
+      set: { name: sql`EXCLUDED.name`, updatedAt: new Date() },
+    });
 
   // --------------------------------------------------
   // 2. Find existing admin

@@ -179,7 +179,7 @@ export const media = pgTable('media', {
   mediaType: text('media_type').notNull(),
   duration: text('duration').notNull(),
   durationSeconds: integer('duration_seconds').notNull(),
-  // Permanent Neon Object Storage object key
+  // Permanent Google Cloud Storage object key
   storageKey: text('storage_key').notNull(),
   thumbnailKey: text('thumbnail_key'),
   fileSize: integer('file_size').default(0).notNull(),

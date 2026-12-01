@@ -1,10 +1,5 @@
-import {
-  S3Client,
-  PutObjectCommand,
-  GetObjectCommand,
-  DeleteObjectCommand,
-} from '@aws-sdk/client-s3';
-import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { randomUUID } from 'node:crypto';
+import { Storage } from '@google-cloud/storage';
 
 export interface UploadValidationOptions {
   allowedMimeTypes: string[];
@@ -45,6 +40,8 @@ export const THUMBNAIL_UPLOAD_OPTIONS: UploadValidationOptions = {
   maxSizeBytes: 10 * 1024 * 1024,
 };
 
+export type MediaFolder = 'audios' | 'videos' | 'thumbnails';
+
 export interface StoredFileResult {
   key: string;
   url: string;
@@ -53,14 +50,68 @@ export interface StoredFileResult {
   filename: string;
 }
 
+const FOLDER_OPTIONS: Record<MediaFolder, UploadValidationOptions> = {
+  audios: AUDIO_UPLOAD_OPTIONS,
+  videos: VIDEO_UPLOAD_OPTIONS,
+  thumbnails: THUMBNAIL_UPLOAD_OPTIONS,
+};
+
+// V4 signed URLs in GCS support a maximum expiry of 7 days (604,800 seconds)
+const MAX_SIGNED_URL_EXPIRY_SECONDS = 7 * 24 * 60 * 60;
+
+let storageInstance: Storage | null = null;
+
+export function getStorageClient(): Storage {
+  if (storageInstance) {
+    return storageInstance;
+  }
+
+  const projectId = process.env.GCS_PROJECT_ID;
+  const clientEmail = process.env.GCS_CLIENT_EMAIL;
+  let privateKey = process.env.GCS_PRIVATE_KEY;
+
+  if (projectId && clientEmail && privateKey) {
+    // 1. Handle escaped newlines (common in .env files)
+    privateKey = privateKey.replace(/\\n/g, '\n');
+
+    // 2. Remove any accidental surrounding quotes
+    if (privateKey.startsWith('"') && privateKey.endsWith('"')) {
+      privateKey = privateKey.substring(1, privateKey.length - 1);
+    }
+    if (privateKey.startsWith("'") && privateKey.endsWith("'")) {
+      privateKey = privateKey.substring(1, privateKey.length - 1);
+    }
+
+    storageInstance = new Storage({ keyFilename: 'lib/storage/key.json' });
+  } else {
+    // Falls back to Application Default Credentials (ADC) in GCP environments
+    storageInstance = new Storage();
+  }
+
+  return storageInstance;
+}
+
+export function getBucketName(): string {
+  const bucket = process.env.GCS_BUCKET_NAME;
+
+  if (!bucket) {
+    throw new Error('GCS_BUCKET_NAME is not configured');
+  }
+
+  return bucket;
+}
+
 export function validateMediaFile(
   fileSize: number,
   mimeType: string,
   options: UploadValidationOptions
 ): { valid: boolean; error?: string } {
+  if (fileSize <= 0) {
+    return { valid: false, error: 'File cannot be empty.' };
+  }
+
   if (fileSize > options.maxSizeBytes) {
     const maxMb = Math.round(options.maxSizeBytes / (1024 * 1024));
-
     return {
       valid: false,
       error: `File size (${(fileSize / (1024 * 1024)).toFixed(
@@ -69,15 +120,10 @@ export function validateMediaFile(
     };
   }
 
-  const normalizedMime = mimeType.toLowerCase();
+  // Strip optional parameters like "; codecs=opus" before comparing
+  const baseMime = mimeType.split(';')[0].trim().toLowerCase();
 
-  const isAllowed = options.allowedMimeTypes.some(
-    (allowed) =>
-      allowed === normalizedMime ||
-      normalizedMime.startsWith(allowed.split('/')[0])
-  );
-
-  if (!isAllowed) {
+  if (!options.allowedMimeTypes.includes(baseMime)) {
     return {
       valid: false,
       error: `Invalid file format '${mimeType}'. Allowed formats: ${options.allowedMimeTypes.join(
@@ -90,71 +136,23 @@ export function validateMediaFile(
 }
 
 export function generateStorageKey(
-  folder: 'audios' | 'videos' | 'thumbnails',
+  folder: MediaFolder,
   originalFilename: string
 ): string {
-  const extension =
-    originalFilename.split('.').pop()?.toLowerCase() || 'bin';
+  const lastDotIndex = originalFilename.lastIndexOf('.');
+  const rawExt =
+    lastDotIndex > 0 && lastDotIndex < originalFilename.length - 1
+      ? originalFilename.slice(lastDotIndex + 1).toLowerCase()
+      : '';
 
-  const cleanExt = extension.replace(/[^a-z0-9]/g, '');
+  const cleanExt = rawExt.replace(/[^a-z0-9]/g, '') || 'bin';
 
-  const uniqueId = `${Date.now()}-${Math.random()
-    .toString(36)
-    .substring(2, 9)}`;
-
-  return `media/${folder}/${uniqueId}.${cleanExt}`;
-}
-
-export function getS3Client(): S3Client {
-  const accessKeyId =
-    process.env.AWS_ACCESS_KEY_ID ||
-    process.env.S3_ACCESS_KEY_ID ||
-    '';
-
-  const secretAccessKey =
-    process.env.AWS_SECRET_ACCESS_KEY ||
-    process.env.S3_SECRET_ACCESS_KEY ||
-    '';
-
-  const endpoint =
-    process.env.AWS_ENDPOINT_URL_S3 ||
-    process.env.S3_ENDPOINT;
-
-  const region =
-    process.env.AWS_REGION ||
-    process.env.S3_REGION ||
-    'auto';
-
-  return new S3Client({
-    forcePathStyle: true,
-    region,
-
-    ...(endpoint ? { endpoint } : {}),
-
-    ...(accessKeyId && secretAccessKey
-      ? {
-          credentials: {
-            accessKeyId,
-            secretAccessKey,
-          },
-        }
-      : {}),
-  });
-}
-
-export function getBucketName(): string {
-  const bucket = process.env.S3_BUCKET;
-
-  if (!bucket) {
-    throw new Error('S3_BUCKET is not configured');
-  }
-
-  return bucket;
+  return `media/${folder}/${Date.now()}-${randomUUID()}.${cleanExt}`;
 }
 
 export class StorageService {
   /**
-   * Generates a presigned GET URL for private media.
+   * Generates a V4 presigned GET URL for private media.
    */
   static async getSignedViewUrl(
     key: string,
@@ -163,96 +161,97 @@ export class StorageService {
     if (!key) {
       throw new Error('Storage object key is required');
     }
+    if (expiresIn <= 0 || expiresIn > MAX_SIGNED_URL_EXPIRY_SECONDS) {
+      throw new Error(
+        `expiresIn must be between 1 and ${MAX_SIGNED_URL_EXPIRY_SECONDS} seconds`
+      );
+    }
 
-    const s3 = getS3Client();
-    const bucket = getBucketName();
+    const storage = getStorageClient();
+    const bucketName = getBucketName();
 
-    const command = new GetObjectCommand({
-      Bucket: bucket,
-      Key: key,
-    });
+    const [url] = await storage
+      .bucket(bucketName)
+      .file(key)
+      .getSignedUrl({
+        version: 'v4',
+        action: 'read',
+        expires: Date.now() + expiresIn * 1000,
+      });
 
-    return getSignedUrl(s3, command, {
-      expiresIn,
-    });
+    return url;
   }
 
   /**
-   * Generates a presigned PUT URL for direct uploads.
+   * Generates a V4 presigned PUT URL for direct client uploads.
    */
   static async getSignedUploadUrl(
     key: string,
     contentType: string,
     expiresIn = 3600
   ): Promise<string> {
-    const s3 = getS3Client();
-    const bucket = getBucketName();
+    if (!key) {
+      throw new Error('Storage object key is required');
+    }
+    if (expiresIn <= 0 || expiresIn > MAX_SIGNED_URL_EXPIRY_SECONDS) {
+      throw new Error(
+        `expiresIn must be between 1 and ${MAX_SIGNED_URL_EXPIRY_SECONDS} seconds`
+      );
+    }
 
-    const command = new PutObjectCommand({
-      Bucket: bucket,
-      Key: key,
-      ContentType: contentType,
-    });
+    const storage = getStorageClient();
+    const bucketName = getBucketName();
 
-    return getSignedUrl(s3, command, {
-      expiresIn,
-    });
+    const [url] = await storage
+      .bucket(bucketName)
+      .file(key)
+      .getSignedUrl({
+        version: 'v4',
+        action: 'write',
+        expires: Date.now() + expiresIn * 1000,
+        contentType,
+      });
+
+    return url;
   }
 
   /**
-   * Uploads and stores a media object.
+   * Validates, uploads, and returns a temporary signed view URL for a media object.
+   * Store `result.key` in your database rather than `result.url`, as the URL expires.
    */
   static async uploadFile(
-    folder: 'audios' | 'videos' | 'thumbnails',
+    folder: MediaFolder,
     filename: string,
     fileSize: number,
     mimeType: string,
-    body?: Buffer | Uint8Array | string
+    body: Buffer | Uint8Array | string
   ): Promise<StoredFileResult> {
-    const options =
-      folder === 'audios'
-        ? AUDIO_UPLOAD_OPTIONS
-        : folder === 'videos'
-        ? VIDEO_UPLOAD_OPTIONS
-        : THUMBNAIL_UPLOAD_OPTIONS;
+    if (!body || body.length === 0) {
+      throw new Error('File body is required for upload');
+    }
 
-    const validation = validateMediaFile(
-      fileSize,
-      mimeType,
-      options
-    );
+    const options = FOLDER_OPTIONS[folder];
+    const validation = validateMediaFile(fileSize, mimeType, options);
 
     if (!validation.valid) {
-      throw new Error(
-        validation.error || 'File validation failed'
-      );
+      throw new Error(validation.error || 'File validation failed');
     }
 
     const key = generateStorageKey(folder, filename);
-    const bucket = getBucketName();
+    const storage = getStorageClient();
+    const bucketName = getBucketName();
 
-    /*
-     * If body is provided, upload it to Neon Object Storage.
-     *
-     * Do NOT silently swallow errors here.
-     */
-    if (body) {
-      const s3 = getS3Client();
+    // Use resumable uploads for payloads larger than 5 MB
+    const isLargeFile = fileSize > 5 * 1024 * 1024;
 
-      await s3.send(
-        new PutObjectCommand({
-          Bucket: bucket,
-          Key: key,
-          Body: body,
-          ContentType: mimeType,
-        })
-      );
-    }
+    await storage
+      .bucket(bucketName)
+      .file(key)
+      .save(Buffer.isBuffer(body) ? body : Buffer.from(body), {
+        contentType: mimeType,
+        resumable: isLargeFile,
+      });
 
-    /*
-     * Generate an authenticated URL for reading
-     * the private object.
-     */
     const url = await this.getSignedViewUrl(key);
 
     return {
@@ -272,14 +271,12 @@ export class StorageService {
       return;
     }
 
-    const s3 = getS3Client();
-    const bucket = getBucketName();
+    const storage = getStorageClient();
+    const bucketName = getBucketName();
 
-    await s3.send(
-      new DeleteObjectCommand({
-        Bucket: bucket,
-        Key: key,
-      })
-    );
+    await storage
+      .bucket(bucketName)
+      .file(key)
+      .delete({ ignoreNotFound: true });
   }
 }

@@ -65,11 +65,11 @@ const CreateMediaSchema = z.object({
   categoryLabel: z.string().min(1),
   mediaType: z.enum(['audio', 'video']),
   duration: z.string().regex(/^\d{1,2}:\d{2}(:\d{2})?$/, 'Duration format must be MM:SS or HH:MM:SS'),
-  durationSeconds: z.number().int().positive(),
-  fileName: z.string().min(1, 'Media file is required'),
-  fileSize: z.number().positive(),
+  durationSeconds: z.number().int().nonnegative(),
+  storageKey: z.string().min(1, 'Storage key is required'),
+  thumbnailKey: z.string().optional().nullable(),
+  fileSize: z.number().nonnegative(),
   mimeType: z.string().min(1),
-  thumbnailName: z.string().optional(),
   location: z.string().min(2, 'Location or Mosque is required'),
   district: z.string().min(2, 'District is required'),
   language: z.string().min(2, 'Language is required'),
@@ -77,6 +77,7 @@ const CreateMediaSchema = z.object({
   keyTakeaways: z.array(z.string()).default([]),
   status: z.enum(['published', 'draft', 'archived']).default('published'),
   isFeatured: z.boolean().default(false),
+  mosqueId: z.string().optional().nullable(),
 });
 
 const UpdateMediaSchema = CreateMediaSchema.partial().extend({
@@ -404,30 +405,10 @@ export async function resendInvitationAction(invitationId: string) {
 // 3. Media Management Actions
 // ==========================================
 
-export async function createMediaAction(formData: unknown) {
+export async function createMediaAction(data: unknown) {
   try {
     const admin = await requirePermission('media.create');
-    const parsed = CreateMediaSchema.parse(formData);
-
-    // Upload & generate secure storage references
-    const storedMedia = await StorageService.uploadFile(
-      parsed.mediaType === 'audio' ? 'audios' : 'videos',
-      parsed.fileName,
-      parsed.fileSize,
-      parsed.mimeType
-    );
-
-    let storedThumbKey: string | null = null;
-
-    if (parsed.thumbnailName) {
-      const storedThumb = await StorageService.uploadFile(
-        'thumbnails',
-        parsed.thumbnailName,
-        1024 * 500,
-        'image/jpeg'
-      );
-      storedThumbKey = storedThumb.key;
-    }
+    const parsed = CreateMediaSchema.parse(data);
 
     const created = await createMedia({
       title: parsed.title,
@@ -439,8 +420,8 @@ export async function createMediaAction(formData: unknown) {
       mediaType: parsed.mediaType,
       duration: parsed.duration,
       durationSeconds: parsed.durationSeconds,
-      storageKey: storedMedia.key,
-      thumbnailKey: storedThumbKey,
+      storageKey: parsed.storageKey,
+      thumbnailKey: parsed.thumbnailKey || null,
       fileSize: parsed.fileSize,
       mimeType: parsed.mimeType,
       location: parsed.location,
@@ -452,7 +433,7 @@ export async function createMediaAction(formData: unknown) {
       isFeatured: parsed.isFeatured,
       createdBy: admin.id,
       updatedBy: null,
-      mosqueId: admin.mosqueId || null,
+      mosqueId: admin.role === 'mosque' ? (admin.mosqueId || null) : (parsed.mosqueId || null),
       archivedAt: null,
     });
 
@@ -465,22 +446,21 @@ export async function createMediaAction(formData: unknown) {
       details: {
         mediaType: parsed.mediaType,
         categoryId: parsed.categoryId,
-        district: parsed.district,
-        storageKey: storedMedia.key,
-        mosqueId: admin.mosqueId || null,
+        storageKey: parsed.storageKey,
+        mosqueId: created.mosqueId,
       },
     });
 
     return { success: true, media: created };
   } catch (error: unknown) {
-    return { success: false, error: getErrorMessage(error, 'Failed to upload and create media') };
+    return { success: false, error: getErrorMessage(error, 'Failed to create media record') };
   }
 }
 
-export async function updateMediaAction(formData: unknown) {
+export async function updateMediaAction(data: unknown) {
   try {
     const admin = await requirePermission('media.update');
-    const parsed = UpdateMediaSchema.parse(formData);
+    const parsed = UpdateMediaSchema.parse(data);
 
     const existing = await getMediaById(parsed.id);
     if (!existing) throw new Error('Media item not found');
@@ -493,6 +473,8 @@ export async function updateMediaAction(formData: unknown) {
     const updated = await updateMedia(parsed.id, {
       ...parsed,
       updatedBy: admin.id,
+      // Ensure mosqueId cannot be changed by mosque reps
+      mosqueId: admin.role === 'mosque' ? existing.mosqueId : (parsed.mosqueId ?? existing.mosqueId),
     });
 
     await recordAuditEvent({
@@ -500,8 +482,10 @@ export async function updateMediaAction(formData: unknown) {
       action: 'media.updated',
       targetType: 'media',
       targetId: updated.id,
-      targetSummary: `Updated media metadata for "${updated.title}"`,
-      details: { title: updated.title, speaker: updated.speaker, categoryId: updated.categoryId },
+      targetSummary: `Updated media "${updated.title}"`,
+      details: {
+        changes: parsed,
+      },
     });
 
     return { success: true, media: updated };

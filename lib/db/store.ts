@@ -40,7 +40,7 @@ export interface MediaItemData {
   duration: string;
   durationSeconds: number;
 
-  // Permanent Neon Object Storage identifiers
+  // Permanent Google Cloud Storage identifiers
   storageKey: string;
   thumbnailKey?: string | null;
 
@@ -744,6 +744,16 @@ export async function updateMedia(
   id: string,
   updates: MediaUpdateData
 ): Promise<MediaItemData> {
+  // Fetch existing item to check for orphaned files
+  const [existing] = await db
+    .select({
+      storageKey: schema.media.storageKey,
+      thumbnailKey: schema.media.thumbnailKey,
+    })
+    .from(schema.media)
+    .where(eq(schema.media.id, id))
+    .limit(1);
+
   const now = new Date();
 
   const [updated] = await db
@@ -757,6 +767,26 @@ export async function updateMedia(
 
   if (!updated) {
     throw new Error('Media item not found');
+  }
+
+  // Clean up orphaned files if keys were changed
+  if (existing) {
+    if (updates.storageKey && updates.storageKey !== existing.storageKey) {
+      try {
+        await StorageService.deleteFile(existing.storageKey);
+      } catch (err) {
+        console.error(`Failed to delete orphaned storage file "${existing.storageKey}":`, err);
+      }
+    }
+    if (updates.thumbnailKey && updates.thumbnailKey !== existing.thumbnailKey) {
+      if (existing.thumbnailKey) {
+        try {
+          await StorageService.deleteFile(existing.thumbnailKey);
+        } catch (err) {
+          console.error(`Failed to delete orphaned thumbnail file "${existing.thumbnailKey}":`, err);
+        }
+      }
+    }
   }
 
   const result = mapMediaRowToData(updated);

@@ -28,6 +28,10 @@ export default function NewMediaClient({ currentUser }: NewMediaClientProps) {
     ? `${currentUser.mosque.name}${currentUser.mosque.location ? `, ${currentUser.mosque.location}` : ''}`
     : '';
 
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [thumbnailFile, setThumbnailFile] = useState<File | null>(null);
+  const [localThumbnailPreview, setLocalThumbnailPreview] = useState<string | null>(null);
+
   const [form, setForm] = useState({
     title: '',
     description: '',
@@ -36,12 +40,10 @@ export default function NewMediaClient({ currentUser }: NewMediaClientProps) {
     categoryId: 'khutbahs',
     categoryLabel: 'Friday Khutbah',
     mediaType: 'audio' as 'audio' | 'video',
-    duration: '25:00',
-    durationSeconds: 1500,
-    fileName: '',
-    fileSize: 1024 * 1024 * 15, // 15 MB
-    mimeType: 'audio/mpeg',
-    thumbnailName: '',
+    duration: '0:00',
+    durationSeconds: 0,
+    fileSize: 0,
+    mimeType: '',
     location: initialLocation,
     district: 'Blantyre',
     language: 'Chichewa / English',
@@ -49,6 +51,7 @@ export default function NewMediaClient({ currentUser }: NewMediaClientProps) {
     keyTakeaways: 'Core reflection\nPractical implementation\nClosing supplication',
     status: 'published' as 'published' | 'draft' | 'archived',
     isFeatured: false,
+    mosqueId: currentUser?.mosqueId || null,
   });
 
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
@@ -66,66 +69,172 @@ export default function NewMediaClient({ currentUser }: NewMediaClientProps) {
     });
   };
 
-  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const formatDuration = (seconds: number): string => {
+    const h = Math.floor(seconds / 3600);
+    const m = Math.floor((seconds % 3600) / 60);
+    const s = seconds % 60;
+    if (h > 0) {
+      return `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+    }
+    return `${m}:${s.toString().padStart(2, '0')}`;
+  };
+
+  const getMediaDuration = (file: File): Promise<number> => {
+    return new Promise((resolve) => {
+      const element = document.createElement(file.type.startsWith('video') ? 'video' : 'audio');
+      element.preload = 'metadata';
+      element.onloadedmetadata = () => {
+        resolve(Math.round(element.duration));
+        URL.revokeObjectURL(element.src);
+      };
+      element.onerror = () => {
+        resolve(0);
+      };
+      element.src = URL.createObjectURL(file);
+    });
+  };
+
+  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
+      setSelectedFile(file);
       if (localPreviewUrl) {
         URL.revokeObjectURL(localPreviewUrl);
       }
       const previewUrl = URL.createObjectURL(file);
       setLocalPreviewUrl(previewUrl);
 
+      const seconds = await getMediaDuration(file);
+
       setForm({
         ...form,
-        fileName: file.name,
         fileSize: file.size,
         mimeType: file.type || (form.mediaType === 'audio' ? 'audio/mpeg' : 'video/mp4'),
+        durationSeconds: seconds,
+        duration: formatDuration(seconds),
       });
     }
+  };
+
+  const handleThumbnailSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      setThumbnailFile(file);
+      if (localThumbnailPreview) {
+        URL.revokeObjectURL(localThumbnailPreview);
+      }
+      setLocalThumbnailPreview(URL.createObjectURL(file));
+    }
+  };
+
+  const uploadToGCS = async (file: File, folder: string, onProgress: (pct: number) => void) => {
+    // 1. Get presigned URL
+    const urlRes = await fetch('/api/admin/media/upload-url', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        folder,
+        filename: file.name,
+        fileSize: file.size,
+        mimeType: file.type || 'application/octet-stream',
+      }),
+    });
+
+    if (!urlRes.ok) {
+      const err = await urlRes.json();
+      throw new Error(err.error || 'Failed to get upload URL');
+    }
+
+    const { uploadUrl, key } = await urlRes.json();
+
+    // 2. Perform direct upload
+    return new Promise<{ key: string }>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('PUT', uploadUrl);
+      xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable) {
+          const percentComplete = Math.round((event.loaded / event.total) * 100);
+          onProgress(percentComplete);
+        }
+      };
+
+      xhr.onload = () => {
+        if (xhr.status === 200) {
+          resolve({ key });
+        } else {
+          reject(new Error(`Upload failed with status ${xhr.status}`));
+        }
+      };
+
+      xhr.onerror = () => reject(new Error('Network error during upload'));
+      xhr.send(file);
+    });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
-    if (!form.fileName) {
-      setError('Please select or upload a media file.');
+    if (!selectedFile) {
+      setError('Please select a media file to upload.');
       return;
     }
 
     setLoading(true);
-    setUploadProgress(10);
+    setUploadProgress(0);
 
-    const interval = setInterval(() => {
-      setUploadProgress((prev) => {
-        if (!prev || prev >= 90) return prev;
-        return prev + 25;
+    try {
+      // 1. Upload Media File
+      const mediaResult = await uploadToGCS(
+        selectedFile,
+        form.mediaType === 'audio' ? 'audios' : 'videos',
+        (pct) => setUploadProgress(Math.round(pct * 0.8)) // Media is 80% of total progress
+      );
+
+      // 2. Upload Thumbnail if exists
+      let thumbnailKey = null;
+      if (thumbnailFile) {
+        const thumbResult = await uploadToGCS(
+          thumbnailFile,
+          'thumbnails',
+          () => {} // Progress for thumbnail ignored for simplicity
+        );
+        thumbnailKey = thumbResult.key;
+      }
+      setUploadProgress(90);
+
+      const tagsArray = form.tags
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const takeawaysArray = form.keyTakeaways
+        .split('\n')
+        .map((t) => t.trim())
+        .filter(Boolean);
+
+      // 3. Create Media Record
+      const res = await createMediaAction({
+        ...form,
+        storageKey: mediaResult.key,
+        thumbnailKey,
+        tags: tagsArray,
+        keyTakeaways: takeawaysArray,
       });
-    }, 150);
 
-    const tagsArray = form.tags
-      .split(',')
-      .map((t) => t.trim())
-      .filter(Boolean);
-    const takeawaysArray = form.keyTakeaways
-      .split('\n')
-      .map((t) => t.trim())
-      .filter(Boolean);
+      setUploadProgress(100);
 
-    const res = await createMediaAction({
-      ...form,
-      tags: tagsArray,
-      keyTakeaways: takeawaysArray,
-    });
-
-    clearInterval(interval);
-    setUploadProgress(100);
-    setLoading(false);
-
-    if (res.success) {
-      router.push('/admin/media');
-    } else {
-      setError(res.error || 'Failed to upload and create media');
+      if (res.success) {
+        router.push('/admin/media');
+      } else {
+        setError(res.error || 'Failed to create media record');
+        setLoading(false);
+      }
+    } catch (err: any) {
+      setError(err.message || 'An unexpected error occurred during upload');
+      setLoading(false);
+      setUploadProgress(null);
     }
   };
 
@@ -174,7 +283,6 @@ export default function NewMediaClient({ currentUser }: NewMediaClientProps) {
                   ...form,
                   mediaType: 'audio',
                   mimeType: 'audio/mpeg',
-                  fileName: form.fileName.replace(/\.mp4$/i, '.mp3'),
                 })
               }
               className={`p-4 rounded-2xl border text-left transition-all cursor-pointer flex items-center gap-3 ${
@@ -199,7 +307,6 @@ export default function NewMediaClient({ currentUser }: NewMediaClientProps) {
                   ...form,
                   mediaType: 'video',
                   mimeType: 'video/mp4',
-                  fileName: form.fileName.replace(/\.mp3$/i, '.mp4'),
                 })
               }
               className={`p-4 rounded-2xl border text-left transition-all cursor-pointer flex items-center gap-3 ${
@@ -222,7 +329,7 @@ export default function NewMediaClient({ currentUser }: NewMediaClientProps) {
           <div className="border-2 border-dashed border-black/15 rounded-2xl p-6 text-center hover:border-black/30 transition-colors bg-surface/30">
             <Upload className="w-8 h-8 text-secondary mx-auto mb-2 opacity-70" />
             <p className="text-xs font-semibold text-[#171717] mb-1">
-              {form.fileName ? `Selected: ${form.fileName}` : 'Choose media file or drag & drop'}
+              {selectedFile ? `Selected: ${selectedFile.name}` : 'Choose media file or drag & drop'}
             </p>
             <p className="text-[11px] text-secondary mb-3">
               Server-validated storage reference with unique object key
@@ -237,6 +344,30 @@ export default function NewMediaClient({ currentUser }: NewMediaClientProps) {
                 className="hidden"
               />
             </label>
+          </div>
+
+          {/* Thumbnail Upload */}
+          <div className="border border-black/8 rounded-2xl p-4 bg-surface/20 flex items-center gap-4">
+            <div className="w-20 h-20 rounded-xl bg-black/5 border border-black/5 overflow-hidden flex items-center justify-center shrink-0">
+              {localThumbnailPreview ? (
+                <img src={localThumbnailPreview} alt="Thumbnail preview" className="w-full h-full object-cover" />
+              ) : (
+                <Upload className="w-6 h-6 text-secondary opacity-30" />
+              )}
+            </div>
+            <div className="flex-1 space-y-1">
+              <div className="text-xs font-semibold text-[#171717]">Custom Thumbnail (Optional)</div>
+              <div className="text-[10px] text-secondary mb-2">Recommended for videos. JPG, PNG up to 10MB.</div>
+              <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white border border-black/10 text-[#171717] text-[10px] font-medium hover:bg-black/5 transition-colors cursor-pointer shadow-2xs">
+                <span>{thumbnailFile ? 'Change Image' : 'Choose Image'}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleThumbnailSelect}
+                  className="hidden"
+                />
+              </label>
+            </div>
           </div>
 
           {/* Local Media Audio/Video Preview */}

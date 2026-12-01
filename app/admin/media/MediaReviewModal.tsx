@@ -643,7 +643,7 @@ function MediaReviewModalContent({
                         Storage Backend
                       </span>
                       <span className="font-mono text-xs text-[#171717]">
-                        Neon S3 / Object Storage
+                        Google Cloud Storage
                       </span>
                     </div>
                   )}
