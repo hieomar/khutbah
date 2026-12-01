@@ -71,7 +71,7 @@ export default function FeaturedTeachings({
       }
       return true;
     });
-  }, [selectedCategory, mediaFilter, districtFilter, searchQuery]);
+  }, [selectedCategory, mediaFilter, districtFilter, searchQuery,teachings]);
 
   const handleShare = (teaching: Teaching, e: React.MouseEvent) => {
     e.stopPropagation();

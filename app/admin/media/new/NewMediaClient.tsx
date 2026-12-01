@@ -14,6 +14,7 @@ import {
 import { createMediaAction } from '../../actions';
 import { CATEGORIES } from '../../../../data/contentData';
 import { AdminUserData } from '../../../../lib/db/store';
+import Image from 'next/image';
 
 interface NewMediaClientProps {
   currentUser?: AdminUserData;
@@ -350,7 +351,7 @@ export default function NewMediaClient({ currentUser }: NewMediaClientProps) {
           <div className="border border-black/8 rounded-2xl p-4 bg-surface/20 flex items-center gap-4">
             <div className="w-20 h-20 rounded-xl bg-black/5 border border-black/5 overflow-hidden flex items-center justify-center shrink-0">
               {localThumbnailPreview ? (
-                <img src={localThumbnailPreview} alt="Thumbnail preview" className="w-full h-full object-cover" />
+                <Image src={localThumbnailPreview} alt="Thumbnail preview" className="w-full h-full object-cover" />
               ) : (
                 <Upload className="w-6 h-6 text-secondary opacity-30" />
               )}
