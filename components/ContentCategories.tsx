@@ -2,10 +2,10 @@
 
 import React from 'react';
 import { ArrowUpRight, Sparkles, BookOpen, GraduationCap, Volume2, Compass } from 'lucide-react';
-import { CATEGORIES } from '../data/contentData';
-import { CategoryId } from '../types/content';
+import { CategoryId, CategoryInfo } from '../types/content';
 
 interface ContentCategoriesProps {
+  categories: CategoryInfo[];
   selectedCategory: CategoryId | 'all';
   onSelectCategory: (id: CategoryId | 'all') => void;
 }
@@ -19,6 +19,7 @@ const iconMap: Record<string, React.ReactNode> = {
 };
 
 export default function ContentCategories({
+  categories,
   selectedCategory,
   onSelectCategory,
 }: ContentCategoriesProps) {
@@ -72,7 +73,7 @@ export default function ContentCategories({
 
         {/* 5 Minimalist Editorial Category Cards Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
-          {CATEGORIES.map((cat, idx) => {
+          {categories.map((cat, idx) => {
             const isSelected = selectedCategory === cat.id;
 
             return (

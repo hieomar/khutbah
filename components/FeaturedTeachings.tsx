@@ -13,10 +13,11 @@ import {
   Check,
   Share2,
 } from 'lucide-react';
-import { TEACHINGS, CATEGORIES } from '../data/contentData';
-import { Teaching, CategoryId, MediaType } from '../types/content';
+import { Teaching, CategoryId, CategoryInfo, MediaType } from '../types/content';
 
 interface FeaturedTeachingsProps {
+  teachings: Teaching[];
+  categories: CategoryInfo[];
   selectedCategory: CategoryId | 'all';
   onSelectCategory: (id: CategoryId | 'all') => void;
   onPlayTeaching: (teaching: Teaching) => void;
@@ -26,6 +27,8 @@ interface FeaturedTeachingsProps {
 }
 
 export default function FeaturedTeachings({
+  teachings,
+  categories,
   selectedCategory,
   onSelectCategory,
   onPlayTeaching,
@@ -43,7 +46,7 @@ export default function FeaturedTeachings({
 
   // Filtered list
   const filteredTeachings = useMemo(() => {
-    return TEACHINGS.filter((t) => {
+    return teachings.filter((t) => {
       // Category filter
       if (selectedCategory !== 'all' && t.categoryId !== selectedCategory) {
         return false;
@@ -101,7 +104,7 @@ export default function FeaturedTeachings({
           <div className="flex items-center gap-2 text-xs text-secondary bg-surface px-4 py-2 rounded-full border border-black/8 self-start md:self-auto">
             <span className="w-2 h-2 rounded-full bg-accent-orange" />
             <span>
-              Showing <strong>{filteredTeachings.length}</strong> of {TEACHINGS.length} teachings
+              Showing <strong>{filteredTeachings.length}</strong> of {teachings.length} teachings
             </span>
           </div>
         </div>
@@ -184,7 +187,7 @@ export default function FeaturedTeachings({
               >
                 All Categories
               </button>
-              {CATEGORIES.map((cat) => (
+              {categories.map((cat) => (
                 <button
                   key={cat.id}
                   onClick={() => onSelectCategory(cat.id)}

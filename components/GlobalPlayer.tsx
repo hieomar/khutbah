@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Play,
   Pause,
@@ -11,6 +11,7 @@ import {
   X,
   Headphones,
   Video,
+  Loader2,
 } from 'lucide-react';
 import { Teaching } from '../types/content';
 
@@ -27,34 +28,49 @@ export default function GlobalPlayer({
   onTogglePlay,
   onClose,
 }: GlobalPlayerProps) {
-  const [progress, setProgress] = useState(0);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(currentTrack?.durationSeconds || 0);
   const [playbackSpeed, setPlaybackSpeed] = useState(1.0);
   const [isMuted, setIsMuted] = useState(false);
+  const [isBuffering, setIsBuffering] = useState(false);
 
-  // Auto increment progress when playing
+  // Sync play/pause state with the underlying <audio> element
   useEffect(() => {
-    let timer: NodeJS.Timeout;
-    if (isPlaying && currentTrack) {
-      timer = setInterval(() => {
-        setProgress((prev) => {
-          if (prev >= 100) {
-            return 0;
-          }
-          return prev + (100 / (currentTrack.durationSeconds || 1200)) * playbackSpeed;
-        });
-      }, 1000);
+    const audio = audioRef.current;
+    if (!audio || !currentTrack?.audioUrl) return;
+
+    if (isPlaying) {
+      audio.play().catch((err) => {
+        console.error('Playback failed:', err);
+      });
+    } else {
+      audio.pause();
     }
-    return () => clearInterval(timer);
-  }, [isPlaying, currentTrack, playbackSpeed]);
+  }, [isPlaying, currentTrack?.audioUrl]);
+
+  // Sync playback speed and mute state
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.playbackRate = playbackSpeed;
+  }, [playbackSpeed]);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.muted = isMuted;
+  }, [isMuted]);
 
   if (!currentTrack) return null;
 
-  const currentSeconds = Math.floor(
-    (progress / 100) * (currentTrack.durationSeconds || 1200)
-  );
+  const effectiveDuration = duration || currentTrack.durationSeconds || 1;
+  const progress = Math.min(100, (currentTime / effectiveDuration) * 100);
+
   const formatTime = (secs: number) => {
-    const mins = Math.floor(secs / 60);
-    const remainder = secs % 60;
+    const total = Math.floor(secs);
+    const mins = Math.floor(total / 60);
+    const remainder = total % 60;
     return `${mins}:${String(remainder).padStart(2, '0')}`;
   };
 
@@ -64,13 +80,55 @@ export default function GlobalPlayer({
     setPlaybackSpeed(speeds[nextIdx]);
   };
 
+  const handleSeek = (e: React.MouseEvent<HTMLDivElement>) => {
+    const audio = audioRef.current;
+    if (!audio || !effectiveDuration) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const clickX = Math.max(0, Math.min(e.clientX - rect.left, rect.width));
+    const newTime = (clickX / rect.width) * effectiveDuration;
+    audio.currentTime = newTime;
+    setCurrentTime(newTime);
+  };
+
+  const skipBy = (deltaSeconds: number) => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    const nextTime = Math.max(0, Math.min(effectiveDuration, audio.currentTime + deltaSeconds));
+    audio.currentTime = nextTime;
+    setCurrentTime(nextTime);
+  };
+
   return (
     <div className="fixed bottom-4 left-4 right-4 z-40 max-w-4xl mx-auto transition-all duration-300">
+      {/* Hidden HTML5 audio element with progressive range-request streaming */}
+      {currentTrack.audioUrl && (
+        <audio
+          ref={audioRef}
+          src={currentTrack.audioUrl}
+          preload="metadata"
+          onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+          onLoadedMetadata={(e) => {
+            if (Number.isFinite(e.currentTarget.duration)) {
+              setDuration(e.currentTarget.duration);
+            }
+          }}
+          onWaiting={() => setIsBuffering(true)}
+          onCanPlay={() => setIsBuffering(false)}
+          onPlaying={() => setIsBuffering(false)}
+          onEnded={() => {
+            if (isPlaying) onTogglePlay();
+          }}
+        />
+      )}
+
       <div className="bg-[#171717] text-canvas rounded-2xl sm:rounded-full p-3 sm:px-6 sm:py-3 shadow-2xl border border-white/10 backdrop-blur-md">
         {/* Progress Bar (at top of player) */}
-        <div className="relative w-full h-1 bg-white/10 rounded-full mb-2.5 overflow-hidden group cursor-pointer">
+        <div
+          onClick={handleSeek}
+          className="relative w-full h-1.5 bg-white/10 rounded-full mb-2.5 overflow-hidden group cursor-pointer"
+        >
           <div
-            className="h-full bg-accent-orange transition-all duration-200"
+            className="h-full bg-accent-orange transition-all duration-150"
             style={{ width: `${progress}%` }}
           />
         </div>
@@ -97,11 +155,11 @@ export default function GlobalPlayer({
           {/* Center: Controls */}
           <div className="flex items-center gap-3 sm:gap-4 shrink-0">
             <span className="font-mono text-[10px] text-canvas/60 hidden md:inline">
-              {formatTime(currentSeconds)} / {currentTrack.duration}
+              {formatTime(currentTime)} / {currentTrack.duration}
             </span>
 
             <button
-              onClick={() => setProgress((p) => Math.max(0, p - 3))}
+              onClick={() => skipBy(-15)}
               className="p-1 text-canvas/70 hover:text-white transition-colors cursor-pointer"
               title="Rewind 15s"
             >
@@ -113,7 +171,9 @@ export default function GlobalPlayer({
               className="w-9 h-9 rounded-full bg-white text-[#171717] flex items-center justify-center hover:bg-white/90 shadow-xs active:scale-95 transition-transform cursor-pointer"
               aria-label={isPlaying ? 'Pause' : 'Play'}
             >
-              {isPlaying ? (
+              {isBuffering || !currentTrack.audioUrl ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : isPlaying ? (
                 <Pause className="w-4 h-4 fill-current" />
               ) : (
                 <Play className="w-4 h-4 fill-current ml-0.5" />
@@ -121,36 +181,39 @@ export default function GlobalPlayer({
             </button>
 
             <button
-              onClick={() => setProgress((p) => Math.min(100, p + 3))}
+              onClick={() => skipBy(15)}
               className="p-1 text-canvas/70 hover:text-white transition-colors cursor-pointer"
               title="Forward 15s"
             >
               <RotateCw className="w-3.5 h-3.5" />
             </button>
-
-            <button
-              onClick={cycleSpeed}
-              className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-white/10 hover:bg-white/20 text-white cursor-pointer"
-              title="Playback speed"
-            >
-              {playbackSpeed.toFixed(2)}x
-            </button>
           </div>
 
-          {/* Right: Extra controls & Close */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Right: Speed, Mute, Close */}
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <button
+              onClick={cycleSpeed}
+              className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-mono text-canvas/80 hover:text-white transition-colors cursor-pointer"
+              title="Playback speed"
+            >
+              {playbackSpeed}x
+            </button>
+
             <button
               onClick={() => setIsMuted(!isMuted)}
-              className="p-1.5 text-canvas/70 hover:text-white transition-colors cursor-pointer"
-              title={isMuted ? 'Unmute' : 'Mute'}
+              className="p-1 text-canvas/70 hover:text-white transition-colors cursor-pointer"
+              aria-label={isMuted ? 'Unmute' : 'Mute'}
             >
-              {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              {isMuted ? (
+                <VolumeX className="w-4 h-4" />
+              ) : (
+                <Volume2 className="w-4 h-4" />
+              )}
             </button>
 
             <button
               onClick={onClose}
-              className="p-1.5 rounded-full text-canvas/70 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-              title="Close player"
+              className="p-1 text-canvas/50 hover:text-white transition-colors cursor-pointer"
               aria-label="Close player"
             >
               <X className="w-4 h-4" />

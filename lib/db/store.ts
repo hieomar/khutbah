@@ -1338,3 +1338,20 @@ export async function getDashboardStats(): Promise<{
     totalDraftMedia: Number(draftMediaCount?.count || 0),
   };
 }
+
+export async function listPublicCategoryCounts(): Promise<Record<string, number>> {
+  const rows = await db
+    .select({
+      categoryId: schema.media.categoryId,
+      count: count(),
+    })
+    .from(schema.media)
+    .where(eq(schema.media.status, 'published'))
+    .groupBy(schema.media.categoryId);
+
+  const counts: Record<string, number> = {};
+  for (const row of rows) {
+    counts[row.categoryId] = Number(row.count || 0);
+  }
+  return counts;
+}
