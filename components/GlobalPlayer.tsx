@@ -12,6 +12,8 @@ import {
   Headphones,
   Video,
   Loader2,
+  Repeat,
+  Repeat1,
 } from 'lucide-react';
 import { Teaching } from '../types/content';
 
@@ -34,6 +36,7 @@ export default function GlobalPlayer({
   const [playbackSpeed, setPlaybackSpeed] = useState(1.0);
   const [isMuted, setIsMuted] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
+  const [repeatMode, setRepeatMode] = useState<'off' | 'one'>('off');
 
   // Sync play/pause state with the underlying <audio> element
   useEffect(() => {
@@ -106,6 +109,7 @@ export default function GlobalPlayer({
           ref={audioRef}
           src={currentTrack.audioUrl}
           preload="metadata"
+          loop={repeatMode === 'one'}
           onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
           onLoadedMetadata={(e) => {
             if (Number.isFinite(e.currentTarget.duration)) {
@@ -116,7 +120,7 @@ export default function GlobalPlayer({
           onCanPlay={() => setIsBuffering(false)}
           onPlaying={() => setIsBuffering(false)}
           onEnded={() => {
-            if (isPlaying) onTogglePlay();
+            if (repeatMode === 'off' && isPlaying) onTogglePlay();
           }}
         />
       )}
@@ -189,7 +193,7 @@ export default function GlobalPlayer({
             </button>
           </div>
 
-          {/* Right: Speed, Mute, Close */}
+          {/* Right: Speed, Repeat, Mute, Close */}
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <button
               onClick={cycleSpeed}
@@ -197,6 +201,23 @@ export default function GlobalPlayer({
               title="Playback speed"
             >
               {playbackSpeed}x
+            </button>
+
+            <button
+              onClick={() => setRepeatMode((m) => (m === 'off' ? 'one' : 'off'))}
+              className={`p-1 transition-colors cursor-pointer ${
+                repeatMode === 'one'
+                  ? 'text-accent-orange'
+                  : 'text-canvas/70 hover:text-white'
+              }`}
+              title={repeatMode === 'one' ? 'Repeat: On' : 'Repeat: Off'}
+              aria-label={repeatMode === 'one' ? 'Disable repeat' : 'Enable repeat'}
+            >
+              {repeatMode === 'one' ? (
+                <Repeat1 className="w-4 h-4" />
+              ) : (
+                <Repeat className="w-4 h-4" />
+              )}
             </button>
 
             <button
