@@ -20,7 +20,10 @@ export default function FinalCTA({ onExploreClick, onAppClick }: FinalCTAProps) 
 
   return (
     <section className="py-20 sm:py-28 px-4 sm:px-6 md:px-8 border-t border-black/8">
-      <div className="max-w-4xl mx-auto text-center">
+      <div className="max-w-4xl mx-auto text-center relative overflow-hidden rounded-3xl bg-surface/80 border border-black/8 p-8 sm:p-14 shadow-xs">
+        <div className="absolute -top-24 -right-24 w-64 h-64 rounded-full bg-accent-orange/8 blur-3xl pointer-events-none" />
+        <div className="absolute -bottom-24 -left-24 w-64 h-64 rounded-full bg-accent-gold/8 blur-3xl pointer-events-none" />
+        <div className="relative z-10">
         {/* Subtle Tag */}
         <div className="inline-flex items-center gap-2 mb-6">
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-medium tracking-wide uppercase bg-surface border border-black/8 text-secondary">
@@ -58,6 +61,7 @@ export default function FinalCTA({ onExploreClick, onAppClick }: FinalCTAProps) 
             <Smartphone className="w-4 h-4 text-secondary" />
             <span>Get app updates</span>
           </button>
+        </div>
         </div>
       </div>
     </section>

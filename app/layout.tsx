@@ -5,6 +5,12 @@ export const metadata: Metadata = {
   title: "Khutbah | Islamic Media Platform for Malawi",
   description:
     "Discover Islamic preachings (Maulaliki), Friday khutbahs, and teachings from across Malawi. An accessible digital home for Islamic knowledge in audio and video.",
+  openGraph: {
+    title: "Khutbah | Islamic Media Platform for Malawi",
+    description:
+      "Discover Islamic preachings, Friday khutbahs, and teachings from across Malawi in audio and video.",
+    type: "website",
+  },
 };
 
 export default function RootLayout({

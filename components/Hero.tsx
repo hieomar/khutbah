@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { ArrowRight, Smartphone } from 'lucide-react';
+import { ArrowRight, Smartphone, Headphones, MapPin, Sparkles } from 'lucide-react';
 import ParticleNetwork from './ParticleNetwork';
 
 interface HeroProps {
@@ -47,16 +47,16 @@ export default function Hero({ onExploreClick, onAppClick }: HeroProps) {
           {/* Hero CTAs */}
           <div className="flex flex-wrap items-center gap-3.5 mb-8">
             <button
-              onClick={() => (onExploreClick ? onExploreClick() : scrollTo('explore-content'))}
-              className="group inline-flex items-center gap-2.5 px-6 py-3.5 rounded-full bg-[#171717] text-white text-[14px] font-medium shadow-xs hover:bg-black/90 active:scale-[0.98] transition-all cursor-pointer"
+              onClick={() => (onExploreClick ? onExploreClick() : scrollTo('featured-teachings'))}
+              className="group inline-flex items-center gap-2.5 px-6 py-3.5 rounded-full bg-[#171717] text-white text-[14px] font-medium shadow-sm hover:shadow-md hover:bg-black/90 hover:-translate-y-0.5 active:scale-[0.98] transition-all cursor-pointer"
             >
-              <span>Explore content</span>
+              <span>Start listening</span>
               <ArrowRight className="w-4 h-4 text-accent-orange group-hover:translate-x-1 transition-transform" />
             </button>
 
             <button
               onClick={() => (onAppClick ? onAppClick() : scrollTo('mobile-app'))}
-              className="inline-flex items-center gap-2 px-5 py-3.5 rounded-full bg-transparent hover:bg-black/5 text-[#171717] text-[14px] font-medium border border-black/15 active:scale-[0.98] transition-all cursor-pointer"
+              className="inline-flex items-center gap-2 px-5 py-3.5 rounded-full bg-surface/70 hover:bg-surface text-[#171717] text-[14px] font-medium border border-black/12 hover:border-black/25 active:scale-[0.98] transition-all cursor-pointer"
             >
               <Smartphone className="w-4 h-4 text-secondary" />
               <span>Get the mobile app</span>
@@ -73,17 +73,26 @@ export default function Hero({ onExploreClick, onAppClick }: HeroProps) {
           </div>
 
           {/* Quick Pillars pill bar */}
-          <div className="mt-8 pt-6 border-t border-black/8 grid grid-cols-3 gap-2 text-[11px] text-secondary">
-            <div className="flex flex-col">
-              <span className="font-semibold text-[#171717]">Audio & Video</span>
-              <span>Rich Media formats</span>
+          <div className="mt-8 pt-6 border-t border-black/8 grid grid-cols-3 gap-3 text-[11px] text-secondary">
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center gap-1.5 font-semibold text-[#171717]">
+                <Headphones className="w-3.5 h-3.5 text-accent-orange" />
+                <span>Audio & Video</span>
+              </div>
+              <span>Stream anywhere</span>
             </div>
-            <div className="flex flex-col">
-              <span className="font-semibold text-[#171717]">Local Voices</span>
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center gap-1.5 font-semibold text-[#171717]">
+                <MapPin className="w-3.5 h-3.5 text-accent-gold" />
+                <span>Local Voices</span>
+              </div>
               <span>Scholars across Malawi</span>
             </div>
-            <div className="flex flex-col">
-              <span className="font-semibold text-[#171717]">Free Access</span>
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center gap-1.5 font-semibold text-[#171717]">
+                <Sparkles className="w-3.5 h-3.5 text-accent-orange" />
+                <span>100% Free</span>
+              </div>
               <span>Open to all communities</span>
             </div>
           </div>
@@ -91,7 +100,8 @@ export default function Hero({ onExploreClick, onAppClick }: HeroProps) {
 
         {/* Right Column: Signature Animated Particle Network Canvas */}
         <div className="lg:col-span-6 relative flex items-center justify-center">
-          <div className="w-full relative rounded-3xl bg-[#E8E8E2]/40 border border-black/5 p-2 sm:p-4 backdrop-blur-xs">
+          <div className="absolute -inset-4 rounded-full bg-gradient-to-tr from-accent-orange/10 via-accent-gold/10 to-transparent blur-2xl pointer-events-none" />
+          <div className="w-full relative rounded-3xl bg-[#E8E8E2]/60 border border-black/8 p-2 sm:p-4 backdrop-blur-xs shadow-sm">
             <ParticleNetwork />
           </div>
         </div>
